@@ -3,7 +3,7 @@ import * as api from './api.js';
 import { player } from './player.js';
 import { icon } from './icons.js';
 
-const APP_VERSION = 'v29'; // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v30'; // keep in sync with VERSION in sw.js
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -2729,7 +2729,7 @@ function bindEvents() {
       case 'toggle-lyrics': toggleLyrics(); break;
       case 'lyric-seek': {
         const time = Number(el.dataset.time);
-        if (!player.isSilent && isFinite(time)) { player.audio.currentTime = Math.max(0, time - 0.05); lyricsUserScroll = 0; if (!player.playing) player.toggle(); syncLyrics(true); }
+        if (!player.isSilent && isFinite(time)) { player.seek(Math.max(0, time - 0.05)); lyricsUserScroll = 0; if (!player.playing) player.toggle(); syncLyrics(true); }
         break;
       }
       case 'close-player': closePlayer(); break;

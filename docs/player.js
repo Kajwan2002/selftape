@@ -146,13 +146,11 @@ class Player extends EventTarget {
 
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = URL.createObjectURL(blob);
-    this.audio.src = this.url;
-    if (this.resumeAt?.id === id) {
-      const t = this.resumeAt.time;
-      this.resumeAt = null;
-      this.pendingTime = t; // remembered until the song is ready, so saving doesn't lose it
-      this.audio.addEventListener('loadedmetadata', () => { this.audio.currentTime = Math.min(t, (this.audio.duration || t + 1) - 1); this.pendingTime = null; this.emit(); }, { once: true });
-    }
+    const resume = this.resumeAt?.id === id && this.resumeAt.time > 1 ? this.resumeAt.time : 0;
+    if (this.resumeAt?.id === id) this.resumeAt = null;
+    // "#t=" asks the browser to start there; resumeFrom() makes sure it sticks
+    this.audio.src = resume ? `${this.url}#t=${resume.toFixed(1)}` : this.url;
+    if (resume) this.resumeFrom(resume);
     this.loadingId = null;
     this.updateMetadata();
     if (autoplay) {
@@ -201,11 +199,12 @@ class Player extends EventTarget {
 
   prev() {
     if (!this.queue.length) return;
-    if (this.audio.currentTime > 3 || this.index === 0) { this.audio.currentTime = 0; return; }
+    if (this.audio.currentTime > 3 || this.index === 0 || this.pendingTime != null) { this.pendingTime = null; this.audio.currentTime = 0; return; }
     this.load(this.index - 1);
   }
 
   seek(t) {
+    this.pendingTime = null; // you chose a spot yourself
     if (isFinite(t)) this.audio.currentTime = Math.max(0, t);
     this.updatePosition();
   }
@@ -273,6 +272,28 @@ class Player extends EventTarget {
     this.emit();
   }
 
+  // Jump to where you left off once the song is ready. iPhones only load a song
+  // when you press play and often ignore the first jump, so keep trying (on each
+  // of these events) until the position really is there.
+  resumeFrom(t) {
+    const a = this.audio;
+    this.pendingTime = t; // remembered meanwhile, so saving doesn't store 0:00
+    const events = ['loadedmetadata', 'canplay', 'playing', 'timeupdate', 'seeked'];
+    let settled = 0;
+    const stop = () => events.forEach((e) => a.removeEventListener(e, check));
+    const check = () => {
+      if (this.pendingTime !== t) return stop(); // another song, or you moved the slider
+      if (a.readyState < 1) return;
+      const target = Math.max(0, Math.min(t, (isFinite(a.duration) ? a.duration : t + 1) - 1));
+      const there = Math.abs(a.currentTime - target) < 1.5;
+      // done only once it's actually playing from there (iPhones can jump back to 0:00 when playback starts)
+      if (there && !a.paused && a.currentTime > 0 && ++settled >= 2) { this.pendingTime = null; stop(); this.emit(); return; }
+      if (!there && !a.seeking) { settled = 0; try { a.currentTime = target; } catch {} }
+    };
+    events.forEach((e) => a.addEventListener(e, check));
+    check();
+  }
+
   // ----- remembering where you were -----
   snapshot() {
     if (this.currentId == null) return null;
@@ -280,7 +301,7 @@ class Player extends EventTarget {
       queue: this.queue, original: this.original, index: this.index,
       shuffle: this.shuffle, repeat: this.repeat, context: this.context,
       time: this.resumeAt?.id === this.currentId ? this.resumeAt.time
-        : this.pendingTime != null && this.audio.readyState < 1 ? this.pendingTime
+        : this.pendingTime != null ? this.pendingTime
         : this.isSilent ? 0 : this.audio.currentTime || 0,
     };
   }
